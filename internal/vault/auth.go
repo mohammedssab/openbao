@@ -589,6 +589,8 @@ func (c *Core) loadTransactionalCredentials(
 			panic(err.Error())
 		}
 		needPersist = true
+	} else if len(c.auth.Entries) > 0 && c.ensureRootTokenAuthEntry(ctx) {
+		needPersist = true
 	}
 
 	if err := c.runCredentialUpdates(ctx, barrier, needPersist, standby); err != nil {
@@ -663,6 +665,9 @@ func (c *Core) loadLegacyCredentials(
 			c.logger.Info("migrating legacy auth table to transactional layout")
 			needPersist = true
 		}
+		if c.ensureRootTokenAuthEntry(ctx) {
+			needPersist = true
+		}
 	}
 
 	// Here, we must call runCredentialUpdates:
@@ -680,6 +685,28 @@ func (c *Core) loadLegacyCredentials(
 	// We loaded a legacy auth mount table and successfully migrated it, if
 	// necessary.
 	return true, nil
+}
+
+// ensureRootTokenAuthEntry ensures a root namespace token/ auth entry exists
+// when other auth entries (such as namespace ns_token mounts) are already loaded.
+// Returns true if a default root token entry was prepended.
+func (c *Core) ensureRootTokenAuthEntry(ctx context.Context) bool {
+	if c.auth == nil {
+		return false
+	}
+	for _, entry := range c.auth.Entries {
+		if entry != nil && entry.Type == routing.MountTypeToken && (entry.NamespaceID == "" || entry.NamespaceID == namespace.RootNamespaceID) {
+			return false
+		}
+	}
+
+	c.logger.Warn("missing root token auth entry; restoring default root token/ mount")
+	defTable, err := c.defaultAuthTable(namespace.ContextWithNamespace(ctx, namespace.RootNamespace))
+	if err != nil {
+		panic(err.Error())
+	}
+	c.auth.Entries = append(defTable.Entries, c.auth.Entries...)
+	return true
 }
 
 // loadLegacyCredentialsForNamespace reads the legacy, single-entry combined
